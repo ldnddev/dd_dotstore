@@ -20,7 +20,7 @@ dd_dotstore --help
 
 `GITHUB_TOKEN` is optional and only needed if you hit GitHub API rate limits.
 
-From a source checkout, `./install.sh` asks for the terminal, the window, or both. The same question is asked on uninstall. Uninstall removes the chosen binaries and their `.desktop` files. It leaves the theme YAML, the icon, and `gui.json`.
+From a source checkout, `./install.sh` asks for the terminal, the window, or both. The same question is asked on uninstall. Install also copies the hicolor icon (SVG plus 48/256/512 PNG) used by both launchers. Uninstall removes the chosen binaries and their `.desktop` files. When no launcher remains, it also removes those four icon files. It leaves the theme YAML and `gui.json`.
 
 | Flag or answer | Installs or removes |
 |---|---|
