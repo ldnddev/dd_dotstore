@@ -13,9 +13,10 @@
 #   ./install.sh --both
 #   ./install.sh --uninstall     # ask the same question
 #
-# Install writes the chosen binary and its desktop launcher. The theme is
-# installed only when it is missing, and only for the terminal or both.
-# --uninstall removes the chosen binary and desktop file. It leaves
+# Install writes the chosen binary, its desktop launcher, and the hicolor
+# icon. The theme is installed only when it is missing, and only for the
+# terminal or both. --uninstall removes the chosen binary and desktop file.
+# When no launcher remains, it also removes the four icon files. It leaves
 # dd_dotstore_theme.yml, project maps, and ldnddev config alone. Pass the
 # same BINDIR, PREFIX, and XDG_DATA_HOME you used to install.
 #
@@ -58,7 +59,9 @@ Options:
   --no-build             Source build only: reuse an already-built binary
   -uninstall, --uninstall
                          Remove the chosen binary and desktop launcher.
-                         Leaves dd_dotstore_theme.yml and config in place.
+                         Also removes the hicolor icon when no launcher
+                         remains. Leaves dd_dotstore_theme.yml and config
+                         in place.
   -h, --help             Show this help
 
 Pass only one of --tui, --gui, or --both. With no terminal to answer, install
@@ -70,7 +73,8 @@ Environment:
   BINDIR=/path/to/bin      Install the binary into this directory.
   PREFIX=/path             Install into PREFIX/bin when BINDIR is not set.
   XDG_CONFIG_HOME=/path    Install the theme under XDG_CONFIG_HOME/ldnddev.
-  XDG_DATA_HOME=/path      Install the launcher under XDG_DATA_HOME/applications.
+  XDG_DATA_HOME=/path      Install the launcher under XDG_DATA_HOME/applications
+                           and the icon under XDG_DATA_HOME/icons/hicolor.
   VERSION / --tag          Release tag to download (v1.6.8 or 1.6.8).
   REPO=owner/name          GitHub repo used for downloads and clones.
   GITHUB_TOKEN=...         Optional; raises GitHub API rate limits.
@@ -83,6 +87,8 @@ Defaults:
   Launcher                 \$HOME/.local/share/applications/${APP_NAME}.desktop
                            when the binary is installed under your home directory.
                            Otherwise the launcher is PREFIX/share/applications.
+  Icon                     \$HOME/.local/share/icons/hicolor, or
+                           PREFIX/share/icons/hicolor, matching the launcher.
 
 Examples:
   curl -fsSL https://raw.githubusercontent.com/${REPO}/master/install.sh | bash
@@ -551,20 +557,121 @@ verify_checksum() {
 }
 
 # Menus search XDG_DATA_HOME, then the system data dirs. An install under
-# $HOME still publishes the launcher where the session looks.
-apps_dir() {
+# $HOME still publishes the launcher and icon where the session looks.
+# stdout: the share directory that holds applications/ and icons/.
+share_dir() {
   if [ -n "${XDG_DATA_HOME:-}" ]; then
-    printf '%s/applications\n' "${XDG_DATA_HOME%/}"
+    printf '%s\n' "${XDG_DATA_HOME%/}"
     return
   fi
   case "$INSTALL_DIR" in
     "$HOME" | "$HOME"/*)
-      printf '%s/.local/share/applications\n' "$HOME"
+      printf '%s/.local/share\n' "$HOME"
       ;;
     *)
-      printf '%s/share/applications\n' "$(dirname "$INSTALL_DIR")"
+      printf '%s/share\n' "$(dirname "$INSTALL_DIR")"
       ;;
   esac
+}
+
+apps_dir() {
+  printf '%s/applications\n' "$(share_dir)"
+}
+
+hicolor_dir() {
+  printf '%s/icons/hicolor\n' "$(share_dir)"
+}
+
+# A complete icon set is APP.svg plus png/{48,256,512}/APP.png under $1.
+icon_src_from() {
+  local dir="$1"
+  if [ -f "$dir/assets/icons/${APP_NAME}.svg" ] \
+    && [ -f "$dir/assets/icons/png/48/${APP_NAME}.png" ] \
+    && [ -f "$dir/assets/icons/png/256/${APP_NAME}.png" ] \
+    && [ -f "$dir/assets/icons/png/512/${APP_NAME}.png" ]; then
+    printf '%s\n' "$dir/assets/icons"
+    return 0
+  fi
+  if [ -f "$dir/icons/${APP_NAME}.svg" ] \
+    && [ -f "$dir/icons/png/48/${APP_NAME}.png" ] \
+    && [ -f "$dir/icons/png/256/${APP_NAME}.png" ] \
+    && [ -f "$dir/icons/png/512/${APP_NAME}.png" ]; then
+    printf '%s\n' "$dir/icons"
+    return 0
+  fi
+  return 1
+}
+
+# First complete set among the given directories wins.
+set_icon_src() {
+  local dir found
+  for dir in "$@"; do
+    [ -n "$dir" ] || continue
+    if found="$(icon_src_from "$dir")"; then
+      ICON_SRC="$found"
+      return 0
+    fi
+  done
+  return 1
+}
+
+refresh_icon_cache() {
+  local root="$1"
+  if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -f "$root/index.theme" ]; then
+    gtk-update-icon-cache -f -t "$root" >/dev/null 2>&1 || true
+  fi
+}
+
+# Write dest without following a symlink already at that path.
+install_icon_file() {
+  local src="$1"
+  local dest="$2"
+  local dest_dir tmpfile
+  dest_dir="$(dirname -- "$dest")"
+  mkdir -p "$dest_dir"
+  if [ -L "$dest" ]; then
+    rm -f -- "$dest"
+  fi
+  tmpfile="$(mktemp "$dest_dir/.icon.XXXXXX")"
+  if ! cat "$src" >"$tmpfile"; then
+    rm -f "$tmpfile"
+    fail "could not write ${dest}"
+  fi
+  chmod 0644 "$tmpfile"
+  mv -f "$tmpfile" "$dest"
+}
+
+install_icons() {
+  local src="$1"
+  local root sz
+  root="$(hicolor_dir)"
+  for sz in 48 256 512; do
+    install_icon_file "$src/png/$sz/${APP_NAME}.png" "$root/${sz}x${sz}/apps/${APP_NAME}.png"
+  done
+  install_icon_file "$src/${APP_NAME}.svg" "$root/scalable/apps/${APP_NAME}.svg"
+  refresh_icon_cache "$root"
+  info "icon ${root}/scalable/apps/${APP_NAME}.svg"
+}
+
+install_icons_or_warn() {
+  if [ -n "${ICON_SRC:-}" ]; then
+    install_icons "$ICON_SRC"
+    return 0
+  fi
+  if [ "${ICON_WARNED:-0}" -eq 0 ]; then
+    warn "desktop icon files were not in this package; launchers use Icon=${APP_NAME} anyway"
+    ICON_WARNED=1
+  fi
+}
+
+remove_icons() {
+  local root sz
+  root="$(hicolor_dir)"
+  for sz in 48 256 512; do
+    remove_path "$root/${sz}x${sz}/apps/${APP_NAME}.png"
+  done
+  remove_path "$root/scalable/apps/${APP_NAME}.svg"
+  refresh_icon_cache "$root"
 }
 
 # Quote one Exec argument. A literal % is a field code, so it is written as %%.
@@ -616,7 +723,7 @@ Comment=Map dotfiles onto home and XDG paths
 Exec=${exec_q}
 TryExec=${INSTALL_DIR}/${APP_NAME}
 Terminal=true
-Icon=utilities-terminal
+Icon=${APP_NAME}
 Categories=Utility;
 Keywords=dotfiles;symlink;xdg;
 StartupNotify=false
@@ -636,7 +743,7 @@ Comment=Map dotfiles onto home and XDG paths
 Exec=${exec_q}
 TryExec=${INSTALL_DIR}/${GUI_APP_NAME}
 Terminal=false
-Icon=utilities-terminal
+Icon=${APP_NAME}
 Categories=Utility;
 Keywords=dotfiles;symlink;xdg;
 StartupNotify=true
@@ -653,6 +760,7 @@ install_launchers() {
   if [ -e "$INSTALL_DIR/$GUI_APP_NAME" ] || [ -L "$INSTALL_DIR/$GUI_APP_NAME" ]; then
     install_gui_launcher
   fi
+  install_icons_or_warn
   refresh_desktop_database "$DESKTOP_DIR"
 }
 
@@ -723,14 +831,33 @@ validate_tarball_members() {
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     count=$((count + 1))
-    case "$line" in
-      "$APP_NAME" | "./$APP_NAME") saw_bin=1 ;;
-      "$THEME_FILE_NAME" | "./$THEME_FILE_NAME") saw_theme=1 ;;
-      *) fail "tarball member is not allowed: ${line}" ;;
+    allowed_tarball_member "$line" || fail "tarball member is not allowed: ${line}"
+    case "${line#./}" in
+      "$APP_NAME") saw_bin=1 ;;
+      "$THEME_FILE_NAME") saw_theme=1 ;;
     esac
   done <<< "$list"
-  [ "$count" -eq 2 ] || fail "tarball must contain exactly ${APP_NAME} and ${THEME_FILE_NAME}"
-  [ "$saw_bin" -eq 1 ] && [ "$saw_theme" -eq 1 ] || fail "tarball is missing required files"
+  if [ "$count" -lt 2 ] || [ "$saw_bin" -ne 1 ] || [ "$saw_theme" -ne 1 ]; then
+    fail "tarball is missing required files"
+  fi
+}
+
+# Current releases ship only the binary and theme. Newer packages may also
+# include the four icon files under icons/. Nothing else is allowed.
+allowed_tarball_member() {
+  local line="${1#./}"
+  case "$line" in
+    *..*) return 1 ;;
+  esac
+  case "$line" in
+    "$APP_NAME" | "$THEME_FILE_NAME") return 0 ;;
+    icons | icons/) return 0 ;;
+    icons/png | icons/png/) return 0 ;;
+    icons/png/48 | icons/png/48/ | icons/png/256 | icons/png/256/ | icons/png/512 | icons/png/512/) return 0 ;;
+    "icons/${APP_NAME}.svg") return 0 ;;
+    "icons/png/48/${APP_NAME}.png" | "icons/png/256/${APP_NAME}.png" | "icons/png/512/${APP_NAME}.png") return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 assert_safe_member() {
@@ -767,6 +894,26 @@ extract_tarball() {
   ) || fail "failed to extract tarball"
   assert_safe_member "$dest/$APP_NAME" "$APP_NAME"
   assert_safe_member "$dest/$THEME_FILE_NAME" "$THEME_FILE_NAME"
+  assert_tarball_icons "$dest"
+}
+
+assert_tarball_icons() {
+  local dest="$1"
+  local svg="$dest/icons/${APP_NAME}.svg"
+  local p48="$dest/icons/png/48/${APP_NAME}.png"
+  local p256="$dest/icons/png/256/${APP_NAME}.png"
+  local p512="$dest/icons/png/512/${APP_NAME}.png"
+  local n=0 f label
+  for f in "$svg" "$p48" "$p256" "$p512"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      n=$((n + 1))
+      label="${f#"$dest"/}"
+      assert_safe_member "$f" "$label"
+    fi
+  done
+  if [ "$n" -ne 0 ] && [ "$n" -ne 4 ]; then
+    fail "tarball has an incomplete icon set"
+  fi
 }
 
 unpack_tarball() {
@@ -794,6 +941,7 @@ install_from_tarball() {
 
   unpacked="$(make_tempdir)/unpacked"
   IFS="$(printf '\t')" read -r bin theme < <(unpack_tarball "$archive" "$unpacked")
+  set_icon_src "$unpacked" "${SCRIPT_DIR:-}" || true
   install_files "$bin" "$theme"
   if [ "$TARGET_CHOICE" = "both" ]; then
     warn "the release archive does not include the window"
@@ -948,6 +1096,7 @@ build_terminal_only() {
   source_bin="$(profile_bin_dir "$source_dir")/$APP_NAME"
   theme_source="$source_dir/$THEME_FILE_NAME"
   [ -x "$source_bin" ] || fail "built binary not found at $source_bin"
+  set_icon_src "$source_dir" || true
   install_files "$source_bin" "$theme_source"
 }
 
@@ -970,6 +1119,7 @@ build_gui_only() {
 
   source_bin="$(profile_bin_dir "$source_dir")/$GUI_APP_NAME"
   [ -x "$source_bin" ] || fail "built binary not found at $source_bin"
+  set_icon_src "$source_dir" || true
   install_one_binary "$GUI_APP_NAME" "$source_bin"
   install_launchers
   note_path "$GUI_APP_NAME"
@@ -1060,6 +1210,10 @@ uninstall_choice() {
       ;;
     *) fail "internal: unknown target ${TARGET_CHOICE}" ;;
   esac
+  if [ ! -e "$DESKTOP_TARGET" ] && [ ! -L "$DESKTOP_TARGET" ] \
+    && [ ! -e "$GUI_DESKTOP_TARGET" ] && [ ! -L "$GUI_DESKTOP_TARGET" ]; then
+    remove_icons
+  fi
   refresh_desktop_database "$DESKTOP_DIR"
   info "left ${THEME_TARGET} in place"
   info "left ldnddev config in place"
@@ -1069,6 +1223,8 @@ uninstall_choice() {
 main() {
   BUILD_PROFILE="release"
   DO_BUILD=1
+  ICON_SRC=""
+  ICON_WARNED=0
   UNINSTALL=0
   FROM_RELEASE=0
   FROM_SOURCE=0

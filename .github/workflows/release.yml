@@ -69,9 +69,14 @@ jobs:
           stage="$(mktemp -d)"
           cp "$bin" "$stage/dd_dotstore"
           cp dd_dotstore_theme.yml "$stage/dd_dotstore_theme.yml"
+          mkdir -p "$stage/icons/png/48" "$stage/icons/png/256" "$stage/icons/png/512"
+          cp assets/icons/dd_dotstore.svg "$stage/icons/dd_dotstore.svg"
+          cp assets/icons/png/48/dd_dotstore.png "$stage/icons/png/48/dd_dotstore.png"
+          cp assets/icons/png/256/dd_dotstore.png "$stage/icons/png/256/dd_dotstore.png"
+          cp assets/icons/png/512/dd_dotstore.png "$stage/icons/png/512/dd_dotstore.png"
           chmod 0755 "$stage/dd_dotstore"
           archive="dd_dotstore-${TAG}-${TARGET}.tar.gz"
-          tar -czf "$archive" -C "$stage" dd_dotstore dd_dotstore_theme.yml
+          tar -czf "$archive" -C "$stage" dd_dotstore dd_dotstore_theme.yml icons
           sha256sum "$archive" > "${archive}.sha256"
           tar -tzf "$archive"
           ls -l "$archive" "${archive}.sha256"
