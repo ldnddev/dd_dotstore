@@ -75,7 +75,7 @@ Environment:
   XDG_CONFIG_HOME=/path    Install the theme under XDG_CONFIG_HOME/ldnddev.
   XDG_DATA_HOME=/path      Install the launcher under XDG_DATA_HOME/applications
                            and the icon under XDG_DATA_HOME/icons/hicolor.
-  VERSION / --tag          Release tag to download (v1.6.8 or 1.6.8).
+  VERSION / --tag          Release tag to download (v1.6.9 or 1.6.9).
   REPO=owner/name          GitHub repo used for downloads and clones.
   GITHUB_TOKEN=...         Optional; raises GitHub API rate limits.
   TARGET=triple            Override the detected package target.
@@ -93,7 +93,7 @@ Defaults:
 Examples:
   curl -fsSL https://raw.githubusercontent.com/${REPO}/master/install.sh | bash
   curl -fsSL https://raw.githubusercontent.com/${REPO}/master/install.sh | bash -s -- --uninstall
-  curl -fsSL https://raw.githubusercontent.com/${REPO}/master/install.sh | bash -s -- --tag v1.6.8
+  curl -fsSL https://raw.githubusercontent.com/${REPO}/master/install.sh | bash -s -- --tag v1.6.9
   PREFIX=/usr/local ./install.sh
   BINDIR=/opt/bin ./install.sh --from-release
 USAGE
